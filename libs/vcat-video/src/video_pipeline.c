@@ -35,6 +35,7 @@ static void pipelineContextInit(PipelineContext *context)
     context->appsink = NULL;
     context->pipeline = NULL;
     context->converter = NULL;
+    context->timing = (FrameTimingStats){0};
     (void)matrix_init_greedy(&context->pixelBuffer, 512, 512, sizeof(Pixel));
 }
 
@@ -44,9 +45,87 @@ static void pipelineContextFree(PipelineContext *context)
     context->pixelBuffer = NULL;
 }
 
+/// How often the frame timing summary is logged.
+#define FRAME_TIMING_WINDOW_US (5 * G_USEC_PER_SEC)
+
+static void frameTimingStatsReset(FrameTimingStats *stats)
+{
+    *stats = (FrameTimingStats){0};
+}
+
+static void frameTimingAccumulate(int64_t *sum, int64_t *max, int64_t value)
+{
+    *sum += value;
+    if (value > *max)
+    {
+        *max = value;
+    }
+}
+
+/**
+ * @brief Records one frame's stage times and logs a summary when the window has elapsed.
+ *
+ * Each frame is also logged at DEBUG. The INFO summary gives the average and worst frame per
+ * stage, the delivered frame rate against the source's nominal one (a live source drops frames
+ * it could not deliver on time), and how much of the wall clock the callback kept the streaming
+ * thread busy. Upstream work on the same thread (e.g. a test pattern generator with no queue in
+ * between) is not in these numbers, but it shows up as a delivered rate below nominal.
+ */
+static void frameTimingRecord(PipelineContext *context,
+                              int64_t startUs,
+                              int64_t mappedUs,
+                              int64_t copiedUs,
+                              int64_t convertedUs,
+                              int64_t endUs,
+                              int fpsN,
+                              int fpsD)
+{
+    FrameTimingStats *stats = &context->timing;
+    if (stats->windowStartUs == 0)
+    {
+        stats->windowStartUs = startUs;
+    }
+
+    const int64_t mapUs = mappedUs - startUs;
+    const int64_t copyUs = copiedUs - mappedUs;
+    const int64_t convertUs = convertedUs - copiedUs;
+    const int64_t totalUs = endUs - startUs;
+
+    stats->frames++;
+    frameTimingAccumulate(&stats->mapSumUs, &stats->mapMaxUs, mapUs);
+    frameTimingAccumulate(&stats->copySumUs, &stats->copyMaxUs, copyUs);
+    frameTimingAccumulate(&stats->convertSumUs, &stats->convertMaxUs, convertUs);
+    frameTimingAccumulate(&stats->totalSumUs, &stats->totalMaxUs, totalUs);
+
+    lfLogDebug("Frame timing: map %.2f ms, copy %.2f ms, convert %.2f ms, total %.2f ms", mapUs / 1000.0,
+               copyUs / 1000.0, convertUs / 1000.0, totalUs / 1000.0);
+
+    const int64_t windowUs = endUs - stats->windowStartUs;
+    if (windowUs < FRAME_TIMING_WINDOW_US)
+    {
+        return;
+    }
+
+    const double frames = (double)stats->frames;
+    const double fps = frames * G_USEC_PER_SEC / (double)windowUs;
+    const double nominalFps = fpsD > 0 ? (double)fpsN / (double)fpsD : 0.0;
+    const double budgetMs = nominalFps > 0.0 ? 1000.0 / nominalFps : 0.0;
+    lfLogInfo("Frame timing over %.1f s, %dx%d: %.1f fps (source %.1f fps, budget %.1f ms/frame) | "
+              "avg/max ms: map %.2f/%.2f, copy %.2f/%.2f, convert %.2f/%.2f, total %.2f/%.2f | "
+              "callback busy %.0f%%",
+              windowUs / (double)G_USEC_PER_SEC, context->videoSize.width, context->videoSize.height, fps, nominalFps,
+              budgetMs, stats->mapSumUs / frames / 1000.0, stats->mapMaxUs / 1000.0, stats->copySumUs / frames / 1000.0,
+              stats->copyMaxUs / 1000.0, stats->convertSumUs / frames / 1000.0, stats->convertMaxUs / 1000.0,
+              stats->totalSumUs / frames / 1000.0, stats->totalMaxUs / 1000.0,
+              100.0 * (double)stats->totalSumUs / (double)windowUs);
+
+    frameTimingStatsReset(stats);
+}
+
 static GstFlowReturn onNewSample(GstElement *sink, gpointer userData)
 {
     PipelineContext *context = (PipelineContext *)userData;
+    const int64_t startUs = g_get_monotonic_time();
 
     GstSample *sample = gst_app_sink_pull_sample(GST_APP_SINK(sink));
 
@@ -66,6 +145,8 @@ static GstFlowReturn onNewSample(GstElement *sink, gpointer userData)
         gst_sample_unref(sample);
         return GST_FLOW_ERROR;
     }
+
+    const int64_t mappedUs = g_get_monotonic_time();
 
     const int width = GST_VIDEO_FRAME_WIDTH(&frame);
     const int height = GST_VIDEO_FRAME_HEIGHT(&frame);
@@ -90,6 +171,8 @@ static GstFlowReturn onNewSample(GstElement *sink, gpointer userData)
         }
 
         lfLogInfo("Resolution %dx%d stride %d 'RGBA'", videoSize.width, videoSize.height, pixelStride);
+        // Start a fresh window so one summary never mixes two resolutions.
+        frameTimingStatsReset(&context->timing);
     }
 
     if (!context->resolutionSet)
@@ -120,11 +203,18 @@ static GstFlowReturn onNewSample(GstElement *sink, gpointer userData)
         }
     }
 
+    const int64_t copiedUs = g_get_monotonic_time();
+
     vcatVideo2AsciiConverterProcessPixelBuffer(context->converter, context->pixelBuffer);
+
+    const int64_t convertedUs = g_get_monotonic_time();
 
     gst_video_frame_unmap(&frame);
 
     gst_sample_unref(sample);
+
+    frameTimingRecord(context, startUs, mappedUs, copiedUs, convertedUs, g_get_monotonic_time(),
+                      GST_VIDEO_INFO_FPS_N(&videoInfo), GST_VIDEO_INFO_FPS_D(&videoInfo));
 
     return GST_FLOW_OK;
 }
