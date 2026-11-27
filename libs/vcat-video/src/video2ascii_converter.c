@@ -99,6 +99,9 @@ struct Video2AsciiConverter
     float videoRatio;
     AsciiGradientData gradient;
     int gradientIndex;
+    /// Whether cell colors are averaged. Written by the TUI thread when the color mode
+    /// changes, read once per frame on the GStreamer streaming thread.
+    atomic_bool colorEnabled;
 };
 
 Video2AsciiConverter *vcatVideo2AsciiConverterCreate(void)
@@ -131,6 +134,8 @@ Video2AsciiConverter *vcatVideo2AsciiConverterCreate(void)
         return NULL;
     }
     converter->gradientIndex = 0;
+    // Colors stay on until a renderer says it doesn't need them.
+    atomic_init(&converter->colorEnabled, true);
     atomic_init(&converter->gradient.inverted, false);
     gradientInvert(&converter->gradient);
 
@@ -182,6 +187,14 @@ int vcatVideo2AsciiConverterGetAsciiGradientIndex(Video2AsciiConverter *converte
     return converter != NULL ? converter->gradientIndex : -1;
 }
 
+void vcatVideo2AsciiConverterSetColorEnabled(Video2AsciiConverter *converter, bool enabled)
+{
+    if (converter != NULL)
+    {
+        atomic_store(&converter->colorEnabled, enabled);
+    }
+}
+
 /**
  * @brief Averages of one cell window, produced by a single pass over its pixels.
  */
@@ -208,12 +221,15 @@ typedef struct
  * without any per-pixel float math.
  *
  * Color is averaged in linear light (color_utils): each channel decodes through
- * the sRGB LUT, read directly, and the mean re-encodes once per cell.
+ * the sRGB LUT, read directly, and the mean re-encodes once per cell. When
+ * @p withColor is false that work is skipped and the returned color is 0; the
+ * loops are split on it so the luminance-only path carries no per-pixel branch.
  *
  * The caller guarantees the window lies inside @p buffer (the grid partition
  * tiles the frame exactly).
  */
-static CellAverage averageCell(int x, int y, int height, int width, matrix_t buffer, const float *srgbToLinear)
+static CellAverage averageCell(
+    int x, int y, int height, int width, matrix_t buffer, bool withColor, const float *srgbToLinear)
 {
     CellAverage out = {0.0f, 0};
     if (height <= 0 || width <= 0)
@@ -239,15 +255,28 @@ static CellAverage averageCell(int x, int y, int height, int width, matrix_t buf
         uint32_t r = 0;
         uint32_t g = 0;
         uint32_t b = 0;
-        for (int j = 0; j < width; j++)
+        if (withColor)
         {
-            const Pixel p = row[j];
-            r += p.r;
-            g += p.g;
-            b += p.b;
-            rLinear += srgbToLinear[p.r];
-            gLinear += srgbToLinear[p.g];
-            bLinear += srgbToLinear[p.b];
+            for (int j = 0; j < width; j++)
+            {
+                const Pixel p = row[j];
+                r += p.r;
+                g += p.g;
+                b += p.b;
+                rLinear += srgbToLinear[p.r];
+                gLinear += srgbToLinear[p.g];
+                bLinear += srgbToLinear[p.b];
+            }
+        }
+        else
+        {
+            for (int j = 0; j < width; j++)
+            {
+                const Pixel p = row[j];
+                r += p.r;
+                g += p.g;
+                b += p.b;
+            }
         }
         rSum += r;
         gSum += g;
@@ -256,6 +285,11 @@ static CellAverage averageCell(int x, int y, int height, int width, matrix_t buf
 
     const double count = (double)height * (double)width;
     out.luminance = (float)((0.2126 * (double)rSum + 0.7152 * (double)gSum + 0.0722 * (double)bSum) / (255.0 * count));
+
+    if (!withColor)
+    {
+        return out;
+    }
 
     const float reciprocal = (float)(1.0 / count);
     out.color = (uint32_t)vcatColorLinearToSrgbByte(rLinear * reciprocal) << 16 | //
@@ -372,7 +406,7 @@ void vcatVideo2AsciiConverterProcessPixelBuffer(Video2AsciiConverter *converter,
                   minCellW, maxCellW, minCellH, maxCellH);
     }
 
-    AsciiFrame asciiFrame = {NULL, NULL};
+    AsciiFrame asciiFrame = {NULL, NULL, false};
     vcatAsciiFrameMailboxAcquireFree(converter->frameMailbox, &asciiFrame);
     // When nothing was recycled, the frame is built from scratch below.
 
@@ -394,6 +428,9 @@ void vcatVideo2AsciiConverterProcessPixelBuffer(Video2AsciiConverter *converter,
 
     const AsciiGradientData gradient = converter->gradient;
     const float *srgbToLinear = vcatColorSrgbToLinearTable();
+    // One snapshot per frame, so a mode change mid-frame cannot leave it half colored.
+    const bool withColor = atomic_load(&converter->colorEnabled);
+    asciiFrame.hasColors = withColor;
 
     // Cell (i, j) covers the pixels [i * videoHeight / gridHeight, (i + 1) * videoHeight /
     // gridHeight) rows by [j * videoWidth / gridWidth, (j + 1) * videoWidth / gridWidth) columns.
@@ -409,10 +446,13 @@ void vcatVideo2AsciiConverterProcessPixelBuffer(Video2AsciiConverter *converter,
             const int64_t x0 = j * converter->frameSizePixels.width / gridWidth;
             const int64_t x1 = (j + 1) * converter->frameSizePixels.width / gridWidth;
             const CellAverage cell =
-                averageCell((int)x0, (int)y0, (int)(y1 - y0), (int)(x1 - x0), buffer, srgbToLinear);
+                averageCell((int)x0, (int)y0, (int)(y1 - y0), (int)(x1 - x0), buffer, withColor, srgbToLinear);
             const float luminance = powf(cell.luminance, 1.0f / LUMINANCE_GAMMA); // gamma: spread mid-tones
             matrix_set_u32(asciiBuffer, (int)j, (int)i, gradientGet(&gradient, luminance));
-            matrix_set_u32(asciiFrame.colors, (int)j, (int)i, cell.color);
+            if (withColor)
+            {
+                matrix_set_u32(asciiFrame.colors, (int)j, (int)i, cell.color);
+            }
         }
     }
 

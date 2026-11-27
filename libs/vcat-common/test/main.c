@@ -15,15 +15,15 @@
  * something real to own and free. */
 static AsciiFrame makeFrame(char marker)
 {
-    AsciiFrame frame = {NULL, NULL};
+    AsciiFrame frame = {NULL, NULL, false};
     if (matrix_init_greedy_u32(&frame.chars, 1, 1) != RC_OK)
     {
-        return (AsciiFrame){NULL, NULL};
+        return (AsciiFrame){NULL, NULL, false};
     }
     if (matrix_init_greedy_u32(&frame.colors, 1, 1) != RC_OK)
     {
         matrix_free(frame.chars);
-        return (AsciiFrame){NULL, NULL};
+        return (AsciiFrame){NULL, NULL, false};
     }
     matrix_set_u32(frame.chars, 0, 0, marker);
     return frame;
@@ -331,7 +331,7 @@ static MunitResult test_mailbox_empty_acquires_nothing(const MunitParameter para
     AsciiFrameMailbox *mailbox = vcatAsciiFrameMailboxCreate();
     munit_assert_not_null(mailbox);
 
-    AsciiFrame frame = {NULL, NULL};
+    AsciiFrame frame = {NULL, NULL, false};
     munit_assert_false(vcatAsciiFrameMailboxAcquireLatest(mailbox, &frame));
     munit_assert_false(vcatAsciiFrameMailboxAcquireFree(mailbox, &frame));
     munit_assert_null(frame.chars);
@@ -353,13 +353,13 @@ static MunitResult test_mailbox_acquire_latest_returns_the_published_frame(const
 
     vcatAsciiFrameMailboxPublish(mailbox, frame);
 
-    AsciiFrame acquired = {NULL, NULL};
+    AsciiFrame acquired = {NULL, NULL, false};
     munit_assert_true(vcatAsciiFrameMailboxAcquireLatest(mailbox, &acquired));
     munit_assert_ptr_equal(acquired.chars, frame.chars);
     munit_assert_char(markerOf(acquired), ==, 'a');
     vcatAsciiFrameMailboxRelease(mailbox, acquired);
 
-    AsciiFrame drained = {NULL, NULL};
+    AsciiFrame drained = {NULL, NULL, false};
     munit_assert_false(vcatAsciiFrameMailboxAcquireLatest(mailbox, &drained));
 
     vcatAsciiFrameMailboxFree(mailbox);
@@ -377,7 +377,7 @@ static MunitResult test_mailbox_publish_twice_keeps_newest(const MunitParameter 
     vcatAsciiFrameMailboxPublish(mailbox, makeFrame('a'));
     vcatAsciiFrameMailboxPublish(mailbox, makeFrame('b'));
 
-    AsciiFrame acquired = {NULL, NULL};
+    AsciiFrame acquired = {NULL, NULL, false};
     munit_assert_true(vcatAsciiFrameMailboxAcquireLatest(mailbox, &acquired));
     munit_assert_char(markerOf(acquired), ==, 'b');
     vcatAsciiFrameMailboxRelease(mailbox, acquired);
@@ -397,7 +397,7 @@ static MunitResult test_mailbox_displaced_frame_recycled(const MunitParameter pa
     vcatAsciiFrameMailboxPublish(mailbox, first);
     vcatAsciiFrameMailboxPublish(mailbox, makeFrame('b'));
 
-    AsciiFrame recycled = {NULL, NULL};
+    AsciiFrame recycled = {NULL, NULL, false};
     munit_assert_true(vcatAsciiFrameMailboxAcquireFree(mailbox, &recycled));
     munit_assert_ptr_equal(recycled.chars, first.chars);
     vcatAsciiFrameMailboxRelease(mailbox, recycled);
@@ -419,14 +419,14 @@ static MunitResult test_mailbox_release_order_fifo(const MunitParameter params[]
     vcatAsciiFrameMailboxRelease(mailbox, first);
     vcatAsciiFrameMailboxRelease(mailbox, second);
 
-    AsciiFrame acquiredFirst = {NULL, NULL};
-    AsciiFrame acquiredSecond = {NULL, NULL};
+    AsciiFrame acquiredFirst = {NULL, NULL, false};
+    AsciiFrame acquiredSecond = {NULL, NULL, false};
     munit_assert_true(vcatAsciiFrameMailboxAcquireFree(mailbox, &acquiredFirst));
     munit_assert_true(vcatAsciiFrameMailboxAcquireFree(mailbox, &acquiredSecond));
     munit_assert_ptr_equal(acquiredFirst.chars, first.chars);
     munit_assert_ptr_equal(acquiredSecond.chars, second.chars);
 
-    AsciiFrame drained = {NULL, NULL};
+    AsciiFrame drained = {NULL, NULL, false};
     munit_assert_false(vcatAsciiFrameMailboxAcquireFree(mailbox, &drained));
 
     vcatAsciiFrameMailboxRelease(mailbox, acquiredFirst);
@@ -451,14 +451,14 @@ static MunitResult test_mailbox_every_frame_accounted_for(const MunitParameter p
     vcatAsciiFrameMailboxPublish(mailbox, b);
     vcatAsciiFrameMailboxPublish(mailbox, c);
 
-    AsciiFrame latest = {NULL, NULL};
+    AsciiFrame latest = {NULL, NULL, false};
     munit_assert_true(vcatAsciiFrameMailboxAcquireLatest(mailbox, &latest));
     munit_assert_ptr_equal(latest.chars, c.chars);
     vcatAsciiFrameMailboxRelease(mailbox, latest);
 
-    AsciiFrame first = {NULL, NULL};
-    AsciiFrame second = {NULL, NULL};
-    AsciiFrame third = {NULL, NULL};
+    AsciiFrame first = {NULL, NULL, false};
+    AsciiFrame second = {NULL, NULL, false};
+    AsciiFrame third = {NULL, NULL, false};
     munit_assert_true(vcatAsciiFrameMailboxAcquireFree(mailbox, &first));
     munit_assert_true(vcatAsciiFrameMailboxAcquireFree(mailbox, &second));
     munit_assert_true(vcatAsciiFrameMailboxAcquireFree(mailbox, &third));
@@ -466,7 +466,7 @@ static MunitResult test_mailbox_every_frame_accounted_for(const MunitParameter p
     munit_assert_ptr_equal(second.chars, b.chars);
     munit_assert_ptr_equal(third.chars, c.chars);
 
-    AsciiFrame drained = {NULL, NULL};
+    AsciiFrame drained = {NULL, NULL, false};
     munit_assert_false(vcatAsciiFrameMailboxAcquireFree(mailbox, &drained));
 
     vcatAsciiFrameMailboxRelease(mailbox, first);
@@ -483,7 +483,7 @@ static MunitResult test_mailbox_null_safety(const MunitParameter params[], void 
     (void)params;
     (void)user_data;
 
-    AsciiFrame frame = {NULL, NULL};
+    AsciiFrame frame = {NULL, NULL, false};
     munit_assert_false(vcatAsciiFrameMailboxAcquireLatest(NULL, &frame));
     munit_assert_false(vcatAsciiFrameMailboxAcquireFree(NULL, &frame));
     munit_assert_false(vcatAsciiFrameMailboxAcquireLatest(NULL, NULL));
@@ -512,7 +512,7 @@ static void *mailboxStressProducer(void *arg)
 
     for (char marker = 0; marker <= lastMarker; marker++)
     {
-        AsciiFrame frame = {NULL, NULL};
+        AsciiFrame frame = {NULL, NULL, false};
         if (!vcatAsciiFrameMailboxAcquireFree(context->mailbox, &frame))
         {
             frame = makeFrame(0);
@@ -531,7 +531,7 @@ static void *mailboxStressConsumer(void *arg)
 
     while (lastSeen != 99 && spinsLeft-- > 0)
     {
-        AsciiFrame frame = {NULL, NULL};
+        AsciiFrame frame = {NULL, NULL, false};
         if (!vcatAsciiFrameMailboxAcquireLatest(context->mailbox, &frame))
         {
             sched_yield();
