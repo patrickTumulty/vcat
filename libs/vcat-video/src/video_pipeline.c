@@ -23,7 +23,6 @@
         goto FAIL;                                                         \
     }
 
-
 /**
  * @brief Owns a greedy matrix of the frame's pixels, resized as the video resolution changes.
  */
@@ -102,19 +101,22 @@ static GstFlowReturn onNewSample(GstElement *sink, gpointer userData)
 
     const Rectangle videoSize = context->videoSize;
 
+    // The pixel buffer is row-major and contiguous, so fetch each destination row once and
+    // walk it directly instead of a matrix_get_cell() lookup per pixel.
     for (int y = 0; y < videoSize.height; y++)
     {
         const uint8_t *line = (const uint8_t *)GST_VIDEO_FRAME_PLANE_DATA(&frame, 0) + y * pixelStride;
+        Pixel *row = matrix_get_cell(context->pixelBuffer, 0, y);
+        if (row == NULL)
+        {
+            break;
+        }
         for (int x = 0; x < videoSize.width; x++)
         {
             const uint8_t *p = line + x * 4;
-            Pixel *cell = matrix_get_cell(context->pixelBuffer, x, y);
-            if (cell != NULL)
-            {
-                cell->r = p[0];
-                cell->g = p[1];
-                cell->b = p[2];
-            }
+            row[x].r = p[0];
+            row[x].g = p[1];
+            row[x].b = p[2];
         }
     }
 
