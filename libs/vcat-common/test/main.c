@@ -55,6 +55,22 @@ static MunitResult test_color_srgb_to_linear_bounds(const MunitParameter params[
     return MUNIT_OK;
 }
 
+/* The direct table the converter's hot loop reads agrees with the per-value accessor. */
+static MunitResult test_color_srgb_to_linear_table(const MunitParameter params[], void *user_data)
+{
+    (void)params;
+    (void)user_data;
+
+    const float *table = vcatColorSrgbToLinearTable();
+    munit_assert_not_null(table);
+    for (int i = 0; i <= 255; i++)
+    {
+        munit_assert_double(table[i], ==, vcatColorSrgbToLinear((uint8_t)i));
+    }
+
+    return MUNIT_OK;
+}
+
 /* The encode curve inverts decode for mid-channel values: every sRGB byte that
  * goes through linear light and back lands on itself (rounding allows 1). */
 static MunitResult test_color_srgb_round_trip(const MunitParameter params[], void *user_data)
@@ -580,6 +596,7 @@ static MunitTest test_suite_tests[] = {
      MUNIT_TEST_OPTION_NONE,                                                                                                                                   NULL},
     {(char *)"/color/srgb-to-linear-bounds",                      test_color_srgb_to_linear_bounds,                        NULL, NULL, MUNIT_TEST_OPTION_NONE,
      NULL                                                                                                                                                          },
+    {(char *)"/color/srgb-to-linear-table",                       test_color_srgb_to_linear_table,                         NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"/color/srgb-round-trip",                            test_color_srgb_round_trip,                              NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"/color/average-black-white-is-bright",              test_color_average_black_white_is_bright,                NULL, NULL,
      MUNIT_TEST_OPTION_NONE,                                                                                                                                   NULL},

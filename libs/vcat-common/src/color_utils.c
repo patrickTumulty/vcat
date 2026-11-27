@@ -52,6 +52,12 @@ float vcatColorSrgbToLinear(uint8_t value)
     return srgbToLinearLut[value];
 }
 
+const float *vcatColorSrgbToLinearTable(void)
+{
+    srgbToLinearLutEnsureInit();
+    return srgbToLinearLut;
+}
+
 uint8_t vcatColorLinearToSrgbByte(float linear)
 {
     if (linear <= 0.0f)
