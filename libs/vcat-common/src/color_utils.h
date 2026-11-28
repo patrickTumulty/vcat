@@ -16,6 +16,17 @@ typedef uint32_t VcatColor;
 float vcatColorSrgbToLinear(uint8_t value);
 
 /**
+ * @brief The 256-entry sRGB byte -> linear light table behind vcatColorSrgbToLinear().
+ *
+ * For per-pixel hot loops: index it directly instead of paying a call (and a
+ * pthread_once check) per channel per pixel. The table is filled before this
+ * returns and is never written again, so it is safe to read from any thread.
+ *
+ * @return A borrowed pointer to 256 floats.
+ */
+const float *vcatColorSrgbToLinearTable(void);
+
+/**
  * @brief Encodes a linear light value into an sRGB channel byte.
  *
  * @param[in] linear Linear intensity, clamped to [0, 1].

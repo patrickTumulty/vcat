@@ -55,6 +55,18 @@ struct AsciiTUIRenderer
     int pairCacheLen;
 };
 
+/**
+ * @brief Tells the converter whether frames need cell colors.
+ *
+ * Both tinted modes read the averaged color (black & white takes its
+ * luminance), so averaging is only skipped when cells draw untinted.
+ */
+static void syncConverterColor(AsciiTUIRenderer *renderer)
+{
+    const bool needsColor = renderer->colorSupported && renderer->colorMode != VCAT_COLOR_MODE_NO_COLOR;
+    vcatVideo2AsciiConverterSetColorEnabled(vcatVideoManagerGetAsciiConverter(renderer->videoManager), needsColor);
+}
+
 static void drawNoDataSpinner(AsciiTUIRenderer *renderer)
 {
     static Point p0, p1, p2, p3;
@@ -157,7 +169,8 @@ static void drawCell(AsciiTUIRenderer *renderer, int i, int j, int y, int x)
     const uint32_t codepoint = matrix_get_u32(renderer->frame.chars, j, i);
 
     short pair = 0;
-    if (renderer->colorSupported && renderer->colorMode != VCAT_COLOR_MODE_NO_COLOR)
+    // A frame converted before color was switched on has no colors yet: draw it untinted.
+    if (renderer->colorSupported && renderer->colorMode != VCAT_COLOR_MODE_NO_COLOR && renderer->frame.hasColors)
     {
         const VcatColor cellColor = matrix_get_u32(renderer->frame.colors, j, i);
         VcatColor target = cellColor;
@@ -191,7 +204,7 @@ static void update(ITUIRenderer *self)
         return;
     }
 
-    AsciiFrame frame = {NULL, NULL};
+    AsciiFrame frame = {NULL, NULL, false};
     if (renderer->freezeFrame)
     {
     }
@@ -210,7 +223,7 @@ static void update(ITUIRenderer *self)
         if (renderer->staleFrameCounter >= STALE_FRAME_LIMIT)
         {
             vcatAsciiFrameMailboxRelease(queueReader, renderer->frame);
-            renderer->frame = (AsciiFrame){NULL, NULL};
+            renderer->frame = (AsciiFrame){NULL, NULL, false};
         }
     }
 
@@ -264,12 +277,13 @@ AsciiTUIRenderer *vcatAsciiTuiRendererCreate(VideoManager *videoManager)
     renderer->videoManager = videoManager;
     renderer->termSize.height = 0;
     renderer->termSize.width = 0;
-    renderer->frame = (AsciiFrame){NULL, NULL};
+    renderer->frame = (AsciiFrame){NULL, NULL, false};
     renderer->staleFrameCounter = 0;
     renderer->freezeFrame = false;
     renderer->colorSupported = has_colors();
     renderer->colorMode = VCAT_COLOR_MODE_NO_COLOR; // The CLI seed overrides below.
     renderer->pairCacheLen = 0;
+    syncConverterColor(renderer);
 
     return renderer;
 }
@@ -288,7 +302,7 @@ void vcatAsciiTuiRendererFree(AsciiTUIRenderer *renderer)
         {
             vcatAsciiFrameMailboxRelease(queueReader, renderer->frame);
         }
-        renderer->frame = (AsciiFrame){NULL, NULL};
+        renderer->frame = (AsciiFrame){NULL, NULL, false};
     }
     free(renderer);
 }
@@ -312,6 +326,7 @@ bool vcatAsciiTuiRendererSetColorMode(AsciiTUIRenderer *renderer, VcatColorMode 
         return false;
     }
     renderer->colorMode = mode;
+    syncConverterColor(renderer);
     return true;
 }
 

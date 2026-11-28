@@ -5,6 +5,7 @@
 #include "ascii_frame_mailbox.h"
 #include "matrix.h"
 #include "utils.h"
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef struct
@@ -27,6 +28,16 @@ void vcatVideo2AsciiConverterProcessPixelBuffer(Video2AsciiConverter *converter,
 void vcatVideo2AsciiConverterUpdateVideoBounds(Video2AsciiConverter *converter, Rectangle newSize);
 
 AsciiFrameMailbox *vcatVideo2AsciiConverterGetFrameMailbox(Video2AsciiConverter *converter);
+
+/**
+ * @brief Turns per-cell color averaging on or off.
+ *
+ * Color averaging is the larger share of the per-frame cost, so a renderer that
+ * draws without tints turns it off. Frames record the choice in
+ * AsciiFrame.hasColors. Safe to call from any thread; it takes effect from the
+ * next frame. On by default.
+ */
+void vcatVideo2AsciiConverterSetColorEnabled(Video2AsciiConverter *converter, bool enabled);
 
 void vcatVideo2AsciiConverterInvertGradient(Video2AsciiConverter *converter);
 

@@ -4,6 +4,7 @@
 
 #include "crox_types.h"
 #include "matrix.h"
+#include <stdbool.h>
 
 /**
  * @brief One rendered ASCII frame: what to print, and how to tint it.
@@ -16,11 +17,17 @@
  * - colors: a packed RGB triple, 0x00RRGGBB, the averaged color of the video
  *   pixels the cell samples. Renderers that do not support or want color can
  *   ignore it.
+ *
+ * The converter only averages colors while some renderer wants them
+ * (vcatVideo2AsciiConverterSetColorEnabled()). hasColors records whether this
+ * frame's colors were filled in; when false, the colors matrix still exists at
+ * the frame's size but its contents are stale and must not be drawn.
  */
 typedef struct AsciiFrame
 {
     matrix_u32_t chars;  // Unicode codepoint per cell.
-    matrix_u32_t colors; // 0x00RRGGBB averaged color per cell.
+    matrix_u32_t colors; // 0x00RRGGBB averaged color per cell; valid only when hasColors.
+    bool hasColors;      // Whether colors was computed for this frame.
 } AsciiFrame;
 
 /**

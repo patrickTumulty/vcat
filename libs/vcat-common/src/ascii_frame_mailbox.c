@@ -88,7 +88,7 @@ bool vcatAsciiFrameMailboxAcquireLatest(AsciiFrameMailbox *mailbox, AsciiFrame *
     if (mailbox->latest.chars != NULL)
     {
         *outFrame = mailbox->latest;
-        mailbox->latest = (AsciiFrame){NULL, NULL};
+        mailbox->latest = (AsciiFrame){NULL, NULL, false};
         hasFrame = true;
     }
     pthread_mutex_unlock(&mailbox->latestMutex);
@@ -162,7 +162,7 @@ void vcatAsciiFrameMailboxPublish(AsciiFrameMailbox *mailbox, AsciiFrame frame)
 
     // Only the newest frame is kept: a consumer that falls behind gets the latest
     // data on its next acquire instead of draining a growing backlog of stale frames.
-    AsciiFrame displaced = {NULL, NULL};
+    AsciiFrame displaced = {NULL, NULL, false};
     pthread_mutex_lock(&mailbox->latestMutex);
     displaced = mailbox->latest;
     mailbox->latest = frame;
